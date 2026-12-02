@@ -19,6 +19,16 @@
 // - Late window: no fresh entry in the last 40 bars unless momentum is
 //   at least +80 bps — a new position there has too little time left to
 //   earn back its round-trip cost.
+// - Participation fallback: the race bar requires at least 1 filled
+//   trade, and an entry with none ranks below every entry that meets
+//   the bar and takes no prize. So if the trend leg has still not
+//   traded by bar 1200, take a weak-size long while price holds above
+//   the EMA(50) with momentum at least +10 bps; if even that never
+//   triggers, buy the minimum notional at bar 1400. The fallback is
+//   inert whenever the trend leg trades (on the dev window it never
+//   fires and the grade is unchanged); on a day with no qualifying
+//   breakout it bounds the cost of staying prize-eligible to roughly
+//   one small round trip. The same exits apply once it is in.
 //
 // Parameter choice came from rolling 720-bar windows and 240-bar blocks
 // over the dev set, not from maximising the full-window grade: this set
@@ -48,6 +58,9 @@ const COOLDOWN_BARS = 20;
 const WINDOW_BARS = 1440;
 const LATE_BARS = 40;
 const LATE_MOM_BPS = 80;
+const FALLBACK_BAR = 1200;
+const FALLBACK_MOM_BPS = 10;
+const LAST_RESORT_BAR = 1400;
 
 interface Ema {
   span: number;
@@ -70,6 +83,7 @@ const closes: number[] = [];
 
 let peak = 0;
 let coolUntil = -1;
+let everHeld = false;
 
 await runBars({
   onBatch(state: BarsState, batch) {
@@ -77,8 +91,12 @@ await runBars({
     let bar = null;
     for (const b of batch.bars) {
       if (b.symbol !== SYMBOL) continue;
-      bar = b;
       const c = Number(b.c);
+      // A non-positive print is recorder noise, not a price: keep it
+      // out of the indicators so one bad bar cannot distort the EMA,
+      // the Donchian high, or momentum on the live day.
+      if (!(c > 0)) continue;
+      bar = b;
       closes.push(c);
       emaStep(ema50, c);
       if (ema50.value !== null) ema50Hist.push(ema50.value);
@@ -91,6 +109,7 @@ await runBars({
     const held = state.positions.get(SYMBOL);
     const qty = held?.qty ?? 0n;
     if (held !== undefined && qty > 0n) {
+      everHeld = true;
       if (close > peak) peak = close;
       const value = state.value(SYMBOL, qty);
       const retBps = held.cost > 0n ? Number(((value - held.cost) * 10_000n) / held.cost) : 0;
@@ -123,6 +142,19 @@ await runBars({
       if (amt >= MIN_NOTIONAL) {
         peak = close;
         return [{ side: 'buy', symbol: SYMBOL, notional_quote_units: amt, max_slippage_bps: MAX_SLIPPAGE_BPS } satisfies BuyInput];
+      }
+    }
+
+    // Participation fallback: no filled trade yet late in the window.
+    if (!everHeld && seq > coolUntil) {
+      const trendOk = emaNow !== null && close > emaNow && momBps >= FALLBACK_MOM_BPS;
+      if ((seq >= FALLBACK_BAR && trendOk) || seq >= LAST_RESORT_BAR) {
+        const size = seq >= LAST_RESORT_BAR && !trendOk ? MIN_NOTIONAL : SIZE_WEAK;
+        const amt = state.cash < size ? state.cash : size;
+        if (amt >= MIN_NOTIONAL) {
+          peak = close;
+          return [{ side: 'buy', symbol: SYMBOL, notional_quote_units: amt, max_slippage_bps: MAX_SLIPPAGE_BPS } satisfies BuyInput];
+        }
       }
     }
     return [];
