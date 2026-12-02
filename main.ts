@@ -6,14 +6,17 @@
 // pay the ~26 bps round-trip cost, and over 1,440 bars that bleed adds
 // up. What remains is the trend leg, retuned for a full day:
 //
-// - Entry: a 25-bar Donchian breakout while price is above a rising
-//   EMA(50) and 30-bar momentum is at least +20 bps. Size is 850 USDC
+// - Entry: a 15-bar Donchian breakout while price is above a rising
+//   EMA(50) and 30-bar momentum is at least +20 bps. Size is 980 USDC
 //   when momentum is at least +40 bps, else 200 (weak breakouts are the
 //   chop losses, so they stay small).
-// - Exit: a 220 bps trailing stop from the peak close or a -50 bps
+// - Exit: a 220 bps trailing stop from the peak close or a -80 bps
 //   stop. The trail is wider than the 4h bot's 120 bps because a 24h
-//   trend needs room to breathe through intraday noise; the tight stop
-//   still cuts failed breakouts fast. There is no max-hold cap: a real
+//   trend needs room to breathe through intraday noise; the stop is
+//   wider than the 4h bot's 50 bps because at 1-minute bars with
+//   next-open fills a 50 bps stop whipsaws on ordinary noise — slice
+//   and block-bootstrap tests favoured 80 bps on mean, median and
+//   worst-window PnL while max drawdown stayed far under the bar. There is no max-hold cap: a real
 //   day-long trend should be ridden to the flatten, not sold at an
 //   arbitrary bar count. A stop exit cools entries down for 20 bars.
 // - Late window: no fresh entry in the last 40 bars unless momentum is
@@ -46,14 +49,14 @@ const USDC = 1_000_000n;
 const MIN_NOTIONAL = 100n * USDC;
 
 const EMA_SPAN = 50;
-const DON_N = 25;
+const DON_N = 15;
 const MOM_BARS = 30;
 const MOM_MIN_BPS = 20;
 const MOM_STRONG_BPS = 40;
-const SIZE_STRONG = 850n * USDC;
+const SIZE_STRONG = 980n * USDC;
 const SIZE_WEAK = 200n * USDC;
 const TRAIL_BPS = 220;
-const STOP_BPS = 50;
+const STOP_BPS = 80;
 const COOLDOWN_BARS = 20;
 const WINDOW_BARS = 1440;
 const LATE_BARS = 40;
